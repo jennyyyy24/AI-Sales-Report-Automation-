@@ -1,6 +1,6 @@
 # AI-Automated Sales Analytics Pipeline
 
-An end-to-end system that automates weekly sales reporting — combining **n8n automation**, **AI-generated insights (Gemini)**, and a **Power BI dashboard** — built as a zero-cost, production-style pipeline.
+An end-to-end system that automates weekly sales reporting, combining **n8n automation**, **AI-generated insights (Gemini)**, and a **Power BI dashboard** built as a zero-cost, production-style pipeline.
 
 ## Business Problem
 
