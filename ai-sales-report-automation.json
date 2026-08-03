@@ -1,0 +1,238 @@
+{
+  "name": "AI Sales Report Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "trigger-1",
+      "name": "Weekly Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "SalesData"
+        }
+      },
+      "id": "sheets-read-1",
+      "name": "Read Sales Data",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(item => item.json);\n\nlet totalSales = 0, totalProfit = 0, totalQty = 0, totalDiscount = 0;\nconst orderIds = new Set();\nconst byRegion = {}, byCategory = {}, bySubCategory = {};\n\nfor (const r of rows) {\n  const sales = parseFloat(r.Sales) || 0;\n  const profit = parseFloat(r.Profit) || 0;\n  const qty = parseFloat(r.Quantity) || 0;\n  const discount = parseFloat(r.Discount) || 0;\n\n  totalSales += sales;\n  totalProfit += profit;\n  totalQty += qty;\n  totalDiscount += discount;\n  if (r['Order ID']) orderIds.add(r['Order ID']);\n\n  if (r.Region) byRegion[r.Region] = (byRegion[r.Region] || 0) + sales;\n  if (r.Category) byCategory[r.Category] = (byCategory[r.Category] || 0) + sales;\n  if (r['Sub-Category']) bySubCategory[r['Sub-Category']] = (bySubCategory[r['Sub-Category']] || 0) + profit;\n}\n\nconst sortDesc = obj => Object.entries(obj).sort((a, b) => b[1] - a[1]);\nconst round2 = n => Math.round(n * 100) / 100;\n\nconst regionRanked = sortDesc(byRegion);\nconst categoryRanked = sortDesc(byCategory);\nconst subSorted = sortDesc(bySubCategory);\n\nconst topRegion = regionRanked[0];\nconst topCategory = categoryRanked[0];\nconst bestSubCategory = subSorted[0];\nconst worstSubCategory = subSorted[subSorted.length - 1];\n\nconst profitMarginPct = totalSales > 0 ? round2((totalProfit / totalSales) * 100) : 0;\nconst avgOrderValue = orderIds.size > 0 ? round2(totalSales / orderIds.size) : 0;\nconst avgDiscountPct = rows.length > 0 ? round2((totalDiscount / rows.length) * 100) : 0;\n\nconst maxRegionSales = regionRanked.length ? regionRanked[0][1] : 1;\n\nreturn [{\n  json: {\n    reportDate: new Date().toISOString().split('T')[0],\n    totalSales: round2(totalSales),\n    totalProfit: round2(totalProfit),\n    profitMarginPct,\n    totalOrders: orderIds.size,\n    avgOrderValue,\n    avgDiscountPct,\n    topRegion: topRegion ? topRegion[0] : 'N/A',\n    topRegionSales: topRegion ? round2(topRegion[1]) : 0,\n    topCategory: topCategory ? topCategory[0] : 'N/A',\n    topCategorySales: topCategory ? round2(topCategory[1]) : 0,\n    bestSubCategory: bestSubCategory ? bestSubCategory[0] : 'N/A',\n    bestSubCategoryProfit: bestSubCategory ? round2(bestSubCategory[1]) : 0,\n    worstSubCategory: worstSubCategory ? worstSubCategory[0] : 'N/A',\n    worstSubCategoryProfit: worstSubCategory ? round2(worstSubCategory[1]) : 0,\n    regionBreakdown: regionRanked.slice(0, 5).map(([name, value]) => ({ name, value: round2(value), pct: Math.round((value / maxRegionSales) * 100) })),\n    categoryBreakdown: categoryRanked.slice(0, 4).map(([name, value]) => ({ name, value: round2(value) }))\n  }\n}];"
+      },
+      "id": "code-kpi-1",
+      "name": "Calculate KPIs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={{$env.GEMINI_API_KEY}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: \"You are a data analyst writing a weekly executive sales summary. Using ONLY these numbers, write a concise 4-5 sentence business summary highlighting performance, the strongest region/category, and one concrete recommendation. Numbers: \" + JSON.stringify($json) }] }] }) }}"
+      },
+      "id": "http-gemini-1",
+      "name": "Generate AI Insights",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const kpis = $('Calculate KPIs').first().json;\nconst aiResponse = $input.first().json;\nconst summary = aiResponse?.candidates?.[0]?.content?.parts?.[0]?.text || 'AI summary unavailable this run.';\n\nconst palette = ['#378ADD', '#1D9E75', '#F2A93B', '#B968C7', '#D64545'];\n\nconst donutConfig = {\n  type: 'doughnut',\n  data: {\n    labels: kpis.categoryBreakdown.map(c => c.name),\n    datasets: [{ data: kpis.categoryBreakdown.map(c => c.value), backgroundColor: palette }]\n  },\n  options: { plugins: { legend: { position: 'right', labels: { boxWidth: 10, font: { size: 10 } } } } }\n};\nconst donutUrl = 'https://quickchart.io/chart?width=280&height=180&backgroundColor=white&c=' + encodeURIComponent(JSON.stringify(donutConfig));\n\nconst regionRows = kpis.regionBreakdown.map((r, i) => {\n  const color = palette[i % palette.length];\n  return '<tr>' +\n    '<td style=\"padding:4px 8px 4px 0;font-size:12px;color:#555;white-space:nowrap\">' + r.name + '</td>' +\n    '<td style=\"width:100%;padding:4px 0\"><div style=\"background:#eef0f4;border-radius:4px;height:8px;width:100%\"><div style=\"background:' + color + ';border-radius:4px;height:8px;width:' + r.pct + '%\"></div></div></td>' +\n    '<td style=\"padding:4px 0 4px 8px;font-size:12px;color:#333;text-align:right;white-space:nowrap\">$' + r.value.toLocaleString() + '</td>' +\n  '</tr>';\n}).join('');\n\nconst kpiCard = (icon, label, value, color) => (\n  '<td width=\"25%\" style=\"background:#ffffff;border-radius:10px;padding:16px 12px;text-align:left\">' +\n    '<div style=\"width:28px;height:28px;border-radius:8px;background:' + color + '22;color:' + color + ';font-size:15px;text-align:center;line-height:28px;margin-bottom:8px\">' + icon + '</div>' +\n    '<div style=\"font-size:10px;letter-spacing:0.5px;color:#9a9aa8;text-transform:uppercase\">' + label + '</div>' +\n    '<div style=\"font-size:19px;font-weight:700;color:#1a1a2e;margin-top:2px\">' + value + '</div>' +\n  '</td>'\n);\n\nconst html = '<div style=\"font-family:Segoe UI,Arial,sans-serif;max-width:640px;margin:0 auto;background:#f4f5f8;padding:20px\">' +\n  '<div style=\"background:#1a1a2e;border-radius:12px 12px 0 0;padding:18px 22px\">' +\n    '<span style=\"color:#ffffff;font-size:18px;font-weight:600\">Sales Analytics</span><br>' +\n    '<span style=\"color:#9a9ab0;font-size:12px\">Report generated ' + kpis.reportDate + '</span>' +\n  '</div>' +\n  '<table width=\"100%\" cellpadding=\"0\" cellspacing=\"6\" style=\"background:#f4f5f8;padding:14px 16px 0\"><tr>' +\n    kpiCard('$', 'Total Sales', '$' + kpis.totalSales.toLocaleString(), '#378ADD') +\n    kpiCard('%', 'Profit Margin', kpis.profitMarginPct + '%', '#1D9E75') +\n    kpiCard('#', 'Orders', kpis.totalOrders, '#F2A93B') +\n    kpiCard('~', 'Avg Order', '$' + kpis.avgOrderValue, '#B968C7') +\n  '</tr></table>' +\n  '<table width=\"100%\" cellpadding=\"0\" cellspacing=\"6\" style=\"padding:0 16px\"><tr>' +\n    '<td width=\"55%\" valign=\"top\" style=\"background:#ffffff;border-radius:10px;padding:16px\">' +\n      '<div style=\"font-size:12px;font-weight:600;color:#555;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.5px\">Sales by Region</div>' +\n      '<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\">' + regionRows + '</table>' +\n    '</td>' +\n    '<td width=\"8\"></td>' +\n    '<td width=\"45%\" valign=\"top\" style=\"background:#ffffff;border-radius:10px;padding:16px;text-align:center\">' +\n      '<div style=\"font-size:12px;font-weight:600;color:#555;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.5px;text-align:left\">Sales by Category</div>' +\n      '<img src=\"' + donutUrl + '\" width=\"100%\" alt=\"Category breakdown\">' +\n    '</td>' +\n  '</tr></table>' +\n  '<div style=\"background:#ffffff;border-radius:10px;padding:16px;margin:6px 16px 16px\">' +\n    '<div style=\"font-size:12px;font-weight:600;color:#555;margin-bottom:8px;text-transform:uppercase;letter-spacing:0.5px\">AI Executive Summary</div>' +\n    '<div style=\"font-size:13px;line-height:1.6;color:#333\">' + summary.replace(/\\n/g, '<br>') + '</div>' +\n  '</div>' +\n'</div>';\n\nreturn [{ json: { ...kpis, aiSummary: summary, emailHtml: html } }];"
+      },
+      "id": "code-format-1",
+      "name": "Format Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "REPLACE_WITH_SENDER_EMAIL",
+        "toEmail": "REPLACE_WITH_RECIPIENT_EMAIL",
+        "subject": "=Weekly Sales Report \u2014 {{$json.reportDate}}",
+        "emailFormat": "html",
+        "html": "={{$json.emailHtml}}"
+      },
+      "id": "email-send-1",
+      "name": "Send Report",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        -80
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "ReportLog"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "reportDate": "={{$json.reportDate}}",
+            "totalSales": "={{$json.totalSales}}",
+            "totalProfit": "={{$json.totalProfit}}",
+            "profitMarginPct": "={{$json.profitMarginPct}}",
+            "topRegion": "={{$json.topRegion}}",
+            "topCategory": "={{$json.topCategory}}",
+            "aiSummary": "={{$json.aiSummary}}"
+          }
+        }
+      },
+      "id": "sheets-append-1",
+      "name": "Log Report History",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1100,
+        80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Weekly Schedule": {
+      "main": [
+        [
+          {
+            "node": "Read Sales Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Sales Data": {
+      "main": [
+        [
+          {
+            "node": "Calculate KPIs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate KPIs": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Insights": {
+      "main": [
+        [
+          {
+            "node": "Format Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Report": {
+      "main": [
+        [
+          {
+            "node": "Send Report",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Report History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "pinData": {}
+}
